@@ -1,0 +1,4 @@
+{
+  "robot-a": {"title": "Robot A (ROS domain 43)", "url": "http://127.0.0.1:7681", "domain": 43},
+  "robot-b": {"title": "Robot B (ROS domain 44)", "url": "http://127.0.0.1:7682", "domain": 44}
+}

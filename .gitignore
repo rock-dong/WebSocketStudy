@@ -1,0 +1,41 @@
+# Local Python environments, caches and test reports
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+
+# Generated lab files and the downloaded ttyd binary
+/logs/
+*.log
+/certs/
+/bin/
+
+# Private configuration and keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# ROS 2 / colcon build output and local recordings
+/build/
+/install/
+/log/
+*.db3
+*.mcap
+
+# Editor and operating system files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

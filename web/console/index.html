@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dog console</title>
+  <link rel="stylesheet" href="/vendor/index.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app" v-cloak>
+  <header>
+    <b>DOG console · simulation</b>
+    <el-tag :type="status === 'online' ? 'success' : 'danger'" data-test="link">{{ status }}</el-tag>
+    <el-tag :type="live && state.online ? 'success' : 'warning'" data-test="robot">
+      {{ !live ? 'STALE' : state.online ? 'robot online' : 'robot offline' }}</el-tag>
+    <span>RTT {{ rtt === null ? '—' : rtt.toFixed(0) + ' ms' }}</span>
+    <span>role {{ role || '—' }}</span>
+    <span data-test="owner">control: {{ mine ? 'you' : state.owner || 'free' }}</span>
+    <span class="spacer"></span>
+    <el-button type="danger" size="large" data-test="estop" :disabled="status !== 'online'" @click="estop">E-STOP</el-button>
+    <el-button size="large" data-test="reset" :disabled="!mine || !state.estop" @click="act('estop.reset')">Reset e-stop</el-button>
+  </header>
+
+  <main :class="{ stale: !live }">
+    <el-alert v-if="state.estop" class="wide" type="error" title="E-STOP is engaged" :closable="false" show-icon></el-alert>
+    <el-alert v-for="a in alerts" :key="a.code" class="wide" :type="a.level === 'critical' ? 'error' : 'warning'"
+      :title="a.code + ' · ' + a.message" :closable="false" show-icon></el-alert>
+
+    <div class="stack">
+      <el-card header="Motion">
+        <div class="row">
+          <el-button type="primary" data-test="claim" :disabled="status !== 'online' || role === 'viewer'" @click="toggle">
+            {{ mine ? 'Release control' : 'Take control' }}</el-button>
+          <el-button data-test="stand" :disabled="!mine" @click="act('robot.mode', { mode: 'STAND' })">STAND</el-button>
+          <el-button data-test="walk" :disabled="!mine" @click="act('robot.mode', { mode: 'WALK' })">WALK</el-button>
+          <el-tag>{{ state.mode || '—' }}</el-tag>
+        </div>
+        <div class="pad">
+          <button v-for="k in keys" :key="k.key" :data-test="'key-' + k.key" :disabled="!canDrive"
+            :class="{ active: pressed.includes(k.key) }" @pointerdown.prevent="down($event, k.key)"
+            @pointerup="up(k.key)" @pointercancel="up(k.key)" @lostpointercapture="up(k.key)" @contextmenu.prevent>
+            <b>{{ k.key.toUpperCase() }}</b><br>{{ k.label }}</button>
+        </div>
+        <div class="muted">Hold a button or a keyboard key. Release = stop.</div>
+        <div class="row">Speed <el-slider v-model="scale" :min="20" :max="100" style="flex:1; margin-left:12px"></el-slider></div>
+        <table class="data">
+          <tr><td>vx / vy / wz</td><td data-test="velocity">{{ show(state.vx) }} / {{ show(state.vy) }} / {{ show(state.wz) }}</td></tr>
+          <tr><td>x / y / yaw</td><td data-test="pose">{{ show(state.x) }} / {{ show(state.y) }} / {{ show(state.yaw) }}</td></tr>
+          <tr><td>board reason</td><td>{{ state.reason || '—' }}</td></tr>
+        </table>
+      </el-card>
+      <el-card header="Fault injection (simulation)">
+        <div class="row">
+          <el-button v-for="f in ['low_battery', 'hot_motor', 'clear']" :key="f" :data-test="'fault-' + f"
+            :disabled="status !== 'online' || role === 'viewer'" @click="act('sim.fault', { name: f }, false)">{{ f }}</el-button>
+        </div>
+      </el-card>
+    </div>
+
+    <el-card header="Map, localization, navigation">
+      <div class="row">
+        <el-button data-test="map-start" :disabled="!mine" @click="act('map.start')">Start mapping</el-button>
+        <el-button data-test="map-save" :disabled="!mine || !state.mapping" @click="act('map.save')">Save map</el-button>
+        <el-button data-test="localize" :disabled="!mine || !state.map_saved" @click="localize">Localize here</el-button>
+      </div>
+      <div class="row">
+        <el-tag :type="state.mapping ? 'warning' : 'info'">mapping {{ state.mapping ? 'on' : 'off' }}</el-tag>
+        <el-tag :type="state.map_saved ? 'success' : 'info'">map {{ state.map_saved ? 'saved' : 'not saved' }}</el-tag>
+        <el-tag :type="state.localized ? 'success' : 'info'" data-test="localized">{{ state.localized ? 'localized' : 'not localized' }}</el-tag>
+      </div>
+      <canvas ref="canvas" class="map" width="400" height="400" data-test="map" @click="goTo"></canvas>
+      <div class="muted">Click the map to navigate there (WALK + localized).</div>
+      <table class="data">
+        <tr><th>task</th><th>goal</th><th>state</th><th>m left</th><th></th></tr>
+        <tr v-for="t in taskList" :key="t.task_id" data-test="task">
+          <td>{{ t.task_id }}</td><td>{{ t.goal.x.toFixed(1) }}, {{ t.goal.y.toFixed(1) }}</td><td>{{ t.state }}</td>
+          <td>{{ t.distance ?? '—' }}</td>
+          <td><el-button v-if="t.state === 'running'" size="small" :disabled="!mine" data-test="cancel"
+            @click="act('nav.cancel', { task_id: t.task_id })">Cancel</el-button></td>
+        </tr>
+      </table>
+    </el-card>
+
+    <div class="stack">
+      <el-card header="Battery and system">
+        <div data-test="battery">Battery {{ live && battery ? battery.percent + '% · ' + battery.voltage + ' V · ' + battery.current + ' A' : '—' }}</div>
+        <el-progress :percentage="live && battery ? battery.percent : 0" :status="battery?.percent < 20 ? 'exception' : ''"></el-progress>
+        <div v-for="m in [['CPU', 'cpu'], ['RAM', 'ram'], ['Disk', 'disk']]" :key="m[1]">
+          {{ m[0] }} <el-progress :percentage="live && system ? system[m[1]] : 0"></el-progress></div>
+        <div class="muted">Gateway host. Uptime {{ system ? system.uptime : '—' }} s · {{ system ? system.clients : '—' }} client(s)</div>
+      </el-card>
+      <el-card header="Motors">
+        <table class="data" v-if="live && motors">
+          <tr><th>joint</th><th>°C</th><th>A</th><th>N·m</th></tr>
+          <tr v-for="m in motors" :key="m.joint" data-test="motor">
+            <td>{{ m.joint }}</td><td :class="{ hot: m.temp >= 75 }">{{ m.temp }}</td><td>{{ m.current }}</td><td>{{ m.torque }}</td></tr>
+        </table>
+        <div v-else class="muted">No fresh motor data.</div>
+      </el-card>
+    </div>
+
+    <el-card class="wide" header="Protocol log">
+      <el-checkbox v-model="showAll">also show telemetry, ping and heartbeat</el-checkbox>
+      <div class="log" data-test="log">
+        <div v-for="line in log" :key="line.n" :class="line.dir">{{ line.dir === 'out' ? '→' : '←' }} {{ line.text }}</div>
+      </div>
+    </el-card>
+  </main>
+
+  <el-dialog v-model="needLogin" title="Login" width="340" :close-on-click-modal="false">
+    <el-input v-model="token" type="password" placeholder="token" data-test="token" @keyup.enter="login"></el-input>
+    <div class="muted">{{ status }}</div>
+    <template #footer><el-button type="primary" data-test="login" @click="login">Log in</el-button></template>
+  </el-dialog>
+</div>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/vendor/index.full.min.js"></script>
+<script src="/dogclient.js"></script>
+<script src="/console/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lab 02 · first bridge</title>
+  <style>body{font:16px system-ui;margin:2rem}button{font-size:1rem;padding:.6rem 1rem}pre{background:#eee;padding:1rem}</style>
+</head>
+<body>
+  <h1>Lab 02 · first bridge</h1>
+  <button id="walk">WALK</button>
+  <button id="stand">STAND</button>
+  <button id="forward">Hold: forward</button>
+  <button id="turn">Hold: turn left</button>
+  <p>Longest gap between two state messages: <b id="gap">0</b> ms <button id="reset">reset</button></p>
+  <pre id="state">connecting…</pre>
+  <pre id="reply"></pre>
+  <script>
+    const $ = id => document.getElementById(id)
+    const ws = new WebSocket(`ws://${location.host}/ws`)
+    const send = msg => ws.readyState === 1 && ws.send(JSON.stringify(msg))
+    let last = 0, gap = 0, timer
+    ws.onmessage = e => {
+      const msg = JSON.parse(e.data)
+      if (msg.type === 'reply') { $('reply').textContent = e.data; return }
+      const now = performance.now()
+      if (last) gap = Math.max(gap, now - last)
+      last = now
+      $('gap').textContent = Math.round(gap)
+      $('state').textContent = JSON.stringify(msg, null, 2)
+    }
+    ws.onclose = () => { $('state').textContent = 'disconnected (reload the page)' }
+    $('walk').onclick = () => send({type: 'mode', walk: true})
+    $('stand').onclick = () => send({type: 'mode', walk: false})
+    $('reset').onclick = () => { gap = 0 }
+    function hold(button, velocity) {
+      const stop = () => { if (timer) { clearInterval(timer); timer = null; send({type: 'move'}) } }
+      button.onpointerdown = () => {
+        stop()
+        timer = setInterval(() => send({type: 'move', ...velocity}), 100)
+      }
+      button.onpointerup = button.onpointerleave = button.onpointercancel = stop
+      window.addEventListener('blur', stop)
+    }
+    hold($('forward'), {vx: 0.3})
+    hold($('turn'), {wz: 0.6})
+  </script>
+</body>
+</html>

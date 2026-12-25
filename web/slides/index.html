@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>From app to robot dog · WebSocket + FastAPI intro</title>
+<style>
+  :root { --ink:#17202c; --mut:#5d6b7c; --line:#d5dce4; --bg:#f5f7fa; --app:#2563eb; --gw:#c2570c; --dog:#15803d; --bad:#c81e1e;
+          --app-l:#e3ecfe; --gw-l:#fdeadb; --dog-l:#dff3e5; --bad-l:#fde4e4; --mono:ui-monospace,Consolas,Menlo,monospace; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#0f1620; overflow:hidden; font-family:"Segoe UI",system-ui,"Microsoft YaHei","Noto Sans CJK SC",sans-serif; color:var(--ink); }
+  #stage { position:absolute; left:50%; top:50%; width:1280px; height:720px; transform-origin:0 0; }
+  section { position:absolute; inset:0; background:var(--bg); padding:32px 60px 58px; display:none; flex-direction:column; }
+  section.on { display:flex; }
+  h1 { font-size:56px; line-height:1.1; margin:0 0 14px; letter-spacing:-1px; }
+  h2 { font-size:36px; line-height:1.2; margin:0 0 6px; letter-spacing:-.4px; }
+  .lead { font-size:20px; color:var(--mut); margin:0 0 16px; line-height:1.4; }
+  p,li,td,th { font-size:19px; line-height:1.4; }
+  p { margin:0 0 10px; }
+  ul { margin:0; padding-left:24px; } li { margin-bottom:8px; }
+  code { font-family:var(--mono); font-size:.92em; background:#e6ebf1; padding:1px 6px; border-radius:5px; }
+  pre { font-family:var(--mono); font-size:17px; line-height:1.5; margin:0; background:#17202c; color:#dbe4ee; padding:18px 22px; border-radius:12px; white-space:pre-wrap; }
+  pre b { color:#ffc48a; font-weight:600; } pre i { color:#8fa3b8; font-style:normal; } pre u { color:#8fb8ff; text-decoration:none; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:30px; flex:1; align-content:start; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:15px 20px; } .card > p:last-child { margin-bottom:0; }
+  .card h3 { margin:0 0 6px; font-size:21px; line-height:30px; }
+  .key { margin-top:auto; background:#17202c; color:#fff; border-radius:12px; padding:11px 20px; font-size:19px; line-height:1.4; flex-shrink:0; }
+  .key b { color:#ffc48a; } .key code { background:#2d3a4a; }
+  table { border-collapse:collapse; width:100%; background:#fff; border-radius:12px; overflow:hidden; border:1px solid var(--line); }
+  th { text-align:left; background:#e9eef4; font-size:17px; color:var(--mut); } td,th { padding:7px 14px; border-bottom:1px solid var(--line); vertical-align:top; }
+  tr:last-child td { border-bottom:0; }
+  .app { color:var(--app); } .gw { color:var(--gw); } .dog { color:var(--dog); } .bad { color:var(--bad); }
+  svg text { font-family:inherit; fill:var(--ink); } svg .m { font-family:var(--mono); } svg .mut { fill:var(--mut); }
+  .title { background:#17202c; color:#fff; justify-content:center; } .title .lead { color:#a9b8c8; } .title svg text { fill:#fff; } .title svg .mut { fill:#a9b8c8; }
+  nav { position:fixed; right:18px; bottom:14px; display:flex; gap:8px; align-items:center; color:#8fa3b8; font-size:14px; z-index:5; }
+  nav button, .btn { font:inherit; font-size:16px; padding:7px 16px; border-radius:9px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  .btn.main { background:var(--app); color:#fff; border-color:var(--app); } .btn:disabled { opacity:.4; cursor:default; }
+  #bar { position:fixed; left:0; bottom:0; height:4px; background:#ff9a4d; z-index:6; }
+  details { background:#fff; border:1px solid var(--line); border-radius:12px; padding:13px 20px; margin-bottom:12px; }
+  summary { font-size:21px; font-weight:600; cursor:pointer; } details p { margin:10px 0 0; }
+  .step { display:grid; grid-template-columns:640px 1fr; gap:26px; flex:1; min-height:0; }
+  #json { min-height:218px; font-size:16px; } #say { font-size:20px; min-height:88px; }
+  /* Slide 3: the drawing is the final state; the animation only plays up to it. 200 px per second. */
+  #safe .run { animation:run linear both; } #safe .reveal { transform-box:fill-box; transform-origin:left; animation:reveal 4.125s linear .925s both; }
+  #safe .end { animation:end .3s both; }
+  #safe .run.far { --from:-800px; animation-duration:4s; } #safe .run.near { --from:-520px; animation-duration:2.6s; }
+  #safe .end.far { animation-delay:5s; } #safe .end.near { animation-delay:3.6s; }
+  #safe .run.far, #safe .run.near { animation-delay:1s; }
+  @keyframes run { from { transform:translateX(var(--from)); } } @keyframes reveal { from { transform:scaleX(0); } } @keyframes end { from { opacity:0; } }
+  @media print, (prefers-reduced-motion:reduce) { #safe * { animation:none !important; } }
+  #flow rect { fill:#fff; stroke:#b9c4d0; stroke-width:2; } #flow .l { fill:none; stroke:#b9c4d0; stroke-width:3; } #flow .h { fill:#b9c4d0; }
+  #flow .ok rect { fill:var(--dog-l); stroke:var(--dog); } #flow .ok .l { stroke:var(--dog); } #flow .ok .h { fill:var(--dog); }
+  #flow .no rect { fill:var(--bad-l); stroke:var(--bad); } #flow .no .l { stroke:var(--bad); } #flow .no .h { fill:var(--bad); }
+  #flow g * { transition:fill .2s, stroke .2s; }
+  #pick { display:grid; grid-template-columns:repeat(7,1fr); gap:10px; margin:14px 0 12px; }
+  #pick .btn { padding:7px 4px; font-size:15px; line-height:1.45; } #pick .btn.on { border-color:var(--app); background:var(--app-l); box-shadow:0 0 0 1px var(--app); }
+  #verdict { min-height:84px; } #verdict p { margin:0; } #verdict p:first-child { font-size:21px; font-weight:600; margin-bottom:3px; }
+  @media print { @page { size:1280px 720px; margin:0; } html,body { overflow:visible; height:auto; background:none; }
+    #stage { position:static; transform:none !important; height:auto; } section { display:flex; position:relative; height:720px; break-after:page; } nav,#bar { display:none; } }
+</style>
+</head>
+<body>
+<div id="stage">
+
+<section class="title">
+  <h1>From app to robot dog</h1>
+  <p class="lead">How a PC or phone app talks to a ROS 2 board, using WebSocket and FastAPI.<br>For beginners. Read this before Lab 01.</p>
+  <svg viewBox="0 0 1160 210" width="1160" height="210">
+    <g font-size="24" font-weight="600" text-anchor="middle">
+      <rect x="0" y="40" width="260" height="110" rx="16" fill="#2563eb"/><text x="130" y="103">App</text>
+      <rect x="450" y="40" width="260" height="110" rx="16" fill="#c2570c"/><text x="580" y="103">Gateway 网关</text>
+      <rect x="900" y="40" width="260" height="110" rx="16" fill="#15803d"/><text x="1030" y="103">Robot board</text>
+    </g>
+    <g stroke="#fff" stroke-width="4"><path d="M272 95H438M722 95H888"/></g>
+    <g fill="#fff"><path d="M262 95l16-9v18zM448 95l-16-9v18zM712 95l16-9v18zM898 95l-16-9v18z"/></g>
+    <g font-size="18" text-anchor="middle"><text x="355" y="78">WebSocket</text><text x="805" y="78">ROS 2</text>
+      <text class="mut" x="130" y="182">browser or phone</text><text class="mut" x="580" y="182">Python, FastAPI</text><text class="mut" x="1030" y="182">simulated in WSL2</text></g>
+  </svg>
+  <p class="lead" style="margin-top:22px;font-size:17px">Keys: → next · ← back · Home first slide</p>
+</section>
+
+<section>
+  <h2>Three parts, three jobs</h2>
+  <p class="lead">The colours stay the same in every slide.</p>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:22px">
+    <div class="card" style="border-top:8px solid var(--app)"><h3 class="app">App</h3><p>Shows the robot state. Sends what the person wants.</p><p><b>Speaks:</b> JSON over WebSocket</p><p><b>Does not know:</b> ROS 2</p><p><b>Code:</b> <code>web/</code></p></div>
+    <div class="card" style="border-top:8px solid var(--gw)"><h3 class="gw">Gateway 网关</h3><p>Translates in both directions. Checks every command.</p><p><b>Speaks:</b> WebSocket <b>and</b> ROS 2</p><p><b>Decides:</b> who may drive, and when to stop</p><p><b>Code:</b> <code>gateway/</code></p></div>
+    <div class="card" style="border-top:8px solid var(--dog)"><h3 class="dog">Robot board</h3><p>Moves the motors. Reports position, battery, motors.</p><p><b>Speaks:</b> ROS 2 only</p><p><b>Protects itself:</b> stops when commands stop</p><p><b>Code:</b> <code>board/</code></p></div>
+  </div>
+  <p style="margin-top:22px">A browser cannot join ROS 2 directly. That is the first reason for a gateway. The second is safety: there is <b>one</b> door, and it has rules.</p>
+  <div class="key">On a real dog, the gateway and the board software both run on the <b>RK3588</b>. The app is somewhere else on the network.</div>
+</section>
+
+<section>
+  <h2>HTTP asks once. WebSocket stays open.</h2>
+  <p class="lead" style="margin-bottom:10px">Both start the same way: the app connects to a server. Here, the server is our <b>gateway</b> program.</p>
+  <div class="cols" style="flex:none">
+    <div class="card" style="padding:9px 20px"><h3>HTTP</h3>
+      <svg viewBox="0 0 500 158" width="500" height="158" font-size="16"><path d="M60 26V156M440 26V156" stroke-width="3" stroke="#b9c4d0"/>
+        <text x="60" y="17" text-anchor="middle" font-weight="600" style="fill:var(--app)">App</text><text x="440" y="17" text-anchor="middle" font-weight="600" style="fill:var(--gw)">Server</text>
+        <path d="M62 50H428" stroke="#2563eb" stroke-width="3"/><path d="M438 50l-14-7v14z" fill="#2563eb"/><text x="250" y="44" text-anchor="middle">battery?</text>
+        <path d="M438 80H72" stroke="#c2570c" stroke-width="3"/><path d="M62 80l14-7v14z" fill="#c2570c"/><text x="250" y="74" text-anchor="middle">86%</text>
+        <path d="M62 114H428" stroke="#2563eb" stroke-width="3"/><path d="M438 114l-14-7v14z" fill="#2563eb"/><text x="250" y="108" text-anchor="middle">battery now?</text>
+        <path d="M438 144H72" stroke="#c2570c" stroke-width="3"/><path d="M62 144l14-7v14z" fill="#c2570c"/><text x="250" y="138" text-anchor="middle">85%</text></svg>
+      <p>The app must ask every time. Good for login, files, settings.</p></div>
+    <div class="card" style="padding:9px 20px"><h3>WebSocket</h3>
+      <svg viewBox="0 0 500 158" width="500" height="158" font-size="16"><rect x="60" y="28" width="380" height="128" fill="#e8eef6"/><path d="M60 26V156M440 26V156" stroke-width="3" stroke="#b9c4d0"/>
+        <text x="60" y="17" text-anchor="middle" font-weight="600" style="fill:var(--app)">App</text><text x="440" y="17" text-anchor="middle" font-weight="600" style="fill:var(--gw)">Server</text>
+        <path d="M62 46H428" stroke="#2563eb" stroke-width="3"/><path d="M438 46l-14-7v14z" fill="#2563eb"/><text x="250" y="40" text-anchor="middle">open, and stay open</text>
+        <path d="M438 71H72" stroke="#c2570c" stroke-width="3"/><path d="M62 71l14-7v14z" fill="#c2570c"/><text x="250" y="65" text-anchor="middle">state</text>
+        <path d="M438 96H72" stroke="#c2570c" stroke-width="3"/><path d="M62 96l14-7v14z" fill="#c2570c"/><text x="250" y="90" text-anchor="middle">state</text>
+        <path d="M62 121H428" stroke="#2563eb" stroke-width="3"/><path d="M438 121l-14-7v14z" fill="#2563eb"/><text x="250" y="115" text-anchor="middle">walk forward</text>
+        <path d="M438 146H72" stroke="#c2570c" stroke-width="3"/><path d="M62 146l14-7v14z" fill="#c2570c"/><text x="250" y="140" text-anchor="middle">state</text></svg>
+      <p>Either side can send at any time. Good for live control.</p></div>
+  </div>
+  <div class="card" style="padding:7px 20px;margin-top:10px"><h3>Why repeat "walk" 10 times a second? So that silence means stop. <button class="btn" id="replay" style="float:right;padding:2px 14px">Replay</button></h3>
+    <svg id="safe" viewBox="0 0 1118 172" width="1118" height="172" font-size="16">
+      <defs><clipPath id="played"><rect class="reveal" x="185" y="0" width="825" height="172"/></clipPath></defs>
+      <rect x="610" y="0" width="390" height="172" fill="#fde4e4"/><text x="805" y="17" text-anchor="middle" font-weight="600" style="fill:var(--bad)">Wi-Fi lost: nothing arrives</text>
+      <rect x="1000" y="0" width="12" height="172" fill="#5d6b7c"/>
+      <text x="0" y="48" font-weight="600" font-size="18">Send once</text><text x="0" y="70" class="mut">"walk"</text>
+      <text x="0" y="128" font-weight="600" font-size="18">Send every 0.1 s</text><text x="0" y="150" class="mut">"walk a short time"</text>
+      <path d="M200 56H1000M200 136H1000" stroke="#d5dce4" stroke-width="3"/>
+      <g clip-path="url(#played)"><path d="M200 56H1000M200 136H720" stroke="#15803d" stroke-width="5"/>
+        <circle cx="200" cy="71" r="6" fill="#2563eb"/><text x="214" y="77">walk</text>
+        <path d="M754 65l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><text x="774" y="77" style="fill:var(--bad)">"stop" is lost</text>
+        <circle cx="200" cy="150" r="6" fill="#2563eb"/><circle cx="240" cy="150" r="6" fill="#2563eb"/><circle cx="280" cy="150" r="6" fill="#2563eb"/><circle cx="320" cy="150" r="6" fill="#2563eb"/><circle cx="360" cy="150" r="6" fill="#2563eb"/><circle cx="400" cy="150" r="6" fill="#2563eb"/><circle cx="440" cy="150" r="6" fill="#2563eb"/><circle cx="480" cy="150" r="6" fill="#2563eb"/><circle cx="520" cy="150" r="6" fill="#2563eb"/><circle cx="560" cy="150" r="6" fill="#2563eb"/><circle cx="600" cy="150" r="6" fill="#2563eb"/><path d="M634 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M674 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M714 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M754 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M794 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M834 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M874 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M914 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/><path d="M954 144l12 12m0-12l-12 12" stroke="#c81e1e" stroke-width="3"/></g>
+      <g class="run far"><g transform="translate(995 54)" fill="#15803d"><rect x="-34" y="-20" width="30" height="12" rx="4"/><rect x="-10" y="-29" width="14" height="12" rx="4"/><rect x="-32" y="-10" width="5" height="10"/><rect x="-13" y="-10" width="5" height="10"/></g></g>
+      <g class="run near"><g transform="translate(720 134)" fill="#15803d"><rect x="-34" y="-20" width="30" height="12" rx="4"/><rect x="-10" y="-29" width="14" height="12" rx="4"/><rect x="-32" y="-10" width="5" height="10"/><rect x="-13" y="-10" width="5" height="10"/></g></g>
+      <g class="end near"><path d="M600 98V108M720 98V108M600 103H720" stroke="#15803d" stroke-width="2"/><text x="660" y="94" text-anchor="middle" font-weight="600" style="fill:var(--dog)">0.3 s</text><text x="732" y="126" font-weight="600" style="fill:var(--dog)">no new command: stop</text></g>
+      <text class="end far" x="1022" y="54" font-weight="600" font-size="18" style="fill:var(--bad)">Hits wall</text>
+      <text class="end near" x="1022" y="134" font-weight="600" font-size="18" style="fill:var(--dog)">Safe</text></svg></div>
+  <div class="key">Many small commands out, live state back: that is why driving uses <b>WebSocket</b>.</div>
+</section>
+
+<section>
+  <h2>The life of one WebSocket</h2>
+  <p class="lead">Four stages. You will see all of them in Lab 01.</p>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:18px">
+    <div class="card"><h3>1 Open</h3><p>Starts as an HTTP request that asks for an upgrade 协议升级.</p><p>Server answers <code>101</code>. From here it is a WebSocket.</p></div>
+    <div class="card"><h3>2 Talk</h3><p>Messages travel in frames 帧: <b>text</b> or <b>binary</b>.</p><p>We send JSON as text, because it is easy to read.</p></div>
+    <div class="card"><h3>3 Still there?</h3><p>Small <code>ping</code> and <code>pong</code> frames check the link.</p><p>If Wi-Fi dies, the socket can look open for a long time.</p></div>
+    <div class="card"><h3>4 Close</h3><p>One side sends a <b>close code</b> that says why.</p><p>If the link just dies, no code is sent.</p></div>
+  </div>
+  <table style="margin-top:20px"><tr><th>Close code</th><th>Meaning</th><th>In our gateway</th></tr>
+    <tr><td><code>1000</code></td><td>normal end</td><td>the app closed the connection</td></tr>
+    <tr><td><code>1006</code></td><td>no close message arrived</td><td>only seen locally: Wi-Fi lost, process killed</td></tr>
+    <tr><td><code>4401</code></td><td>our own code (4000–4999 are free to use)</td><td>login failed or took too long</td></tr></table>
+  <div class="key"><b>Socket open</b> does not mean <b>robot reachable</b>. Always check that fresh data is arriving.</div>
+</section>
+
+<section>
+  <h2>FastAPI in one page</h2>
+  <p class="lead">FastAPI is a Python library for servers. You write a function and say which address calls it.</p>
+  <div style="display:grid;grid-template-columns:680px 1fr;gap:26px">
+<pre id="hello" style="font-size:15.5px;padding:12px 22px">from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+app = FastAPI()
+
+<b>@app.get("/api/health")</b>
+async def health():
+    return {"online": True}
+
+<b>@app.websocket("/ws")</b>
+async def talk(ws: WebSocket):
+    await ws.accept()
+    try:
+        while True:
+            msg = await ws.receive_json()
+            await ws.send_json({"you_sent": msg})
+    except WebSocketDisconnect:
+        print("the app left")</pre>
+    <div>
+      <div class="card" style="margin-bottom:14px"><h3>HTTP function</h3><p>Runs once for each request. The returned dict becomes JSON.</p></div>
+      <div class="card" style="margin-bottom:14px"><h3>WebSocket function</h3><p>Runs as long as the app is connected. One call for each app.</p></div>
+      <div class="card"><h3>uvicorn</h3><p>The program that listens on the port and calls your functions.</p></div>
+    </div>
+  </div>
+  <p style="margin:9px 0 2px">Save it as <code>hello.py</code> in the lab folder. Run <code>source scripts/env.sh</code>, then <code>uvicorn hello:app --port 8200</code>.<br>Open <code>http://localhost:8200/api/health</code>. Stop it with Ctrl+C.</p>
+  <div class="key">This is a complete server. Our gateway has the same two parts, plus rules and ROS 2.</div>
+</section>
+
+<section>
+  <h2><code>await</code>: one worker, many apps</h2>
+  <p class="lead">Each app, such as a PC or a phone, is one table. One waiter, the event loop 事件循环, serves them all.</p>
+  <div class="cols" style="flex:none">
+    <div class="card" style="border-top:8px solid var(--dog)"><h3 class="dog">Good: wait without blocking</h3>
+<pre style="padding:10px 18px;margin-bottom:12px">msg = <b>await</b> ws.receive_json()
+await asyncio.sleep(0.1)</pre>
+      <svg viewBox="0 0 500 92" width="500" height="92" font-size="15"><text x="0" y="24" font-weight="600">PC</text><text x="0" y="78" font-weight="600">Phone</text>
+        <rect x="60" y="3" width="262" height="32" rx="7" fill="#fff" stroke="#9aa8b7" stroke-width="2" stroke-dasharray="5 4"/><text x="191" y="24" text-anchor="middle" style="fill:var(--mut)">no message yet</text><rect x="326" y="3" width="174" height="32" rx="7" fill="#15803d"/><text x="413" y="24" text-anchor="middle" style="fill:#fff">message: answer PC</text>
+        <rect x="112" y="57" width="166" height="32" rx="7" fill="#15803d"/><text x="195" y="78" text-anchor="middle" style="fill:#fff">answer phone</text>
+        <g fill="none" stroke="#15803d" stroke-width="3"><path d="M82 37V73H100"/><path d="M280 73H350V48"/></g><g fill="#15803d"><path d="M110 73l-12-7v14z"/><path d="M350 37l-7 12h14z"/></g>
+        <text x="362" y="66" style="fill:var(--dog)">comes back</text></svg>
+      <p style="margin-top:8px"><code>await</code> means: "PC, I am waiting for your message. Until it comes, I serve the others. <b>Then I come back to you.</b>"</p></div>
+    <div class="card" style="border-top:8px solid var(--bad)"><h3 class="bad">Bad: block everyone 阻塞</h3>
+<pre style="padding:10px 18px;margin-bottom:12px">time.sleep(2)
+serial_port.read()</pre>
+      <svg viewBox="0 0 500 92" width="500" height="92" font-size="15"><text x="0" y="24" font-weight="600">PC</text><text x="0" y="78" font-weight="600">Phone</text>
+        <rect x="60" y="3" width="440" height="32" rx="7" fill="#c81e1e"/><text x="280" y="24" text-anchor="middle" style="fill:#fff">stuck here for 2 seconds</text><rect x="60" y="57" width="440" height="32" rx="7" fill="#fff" stroke="#c81e1e" stroke-width="2" stroke-dasharray="5 4"/><text x="280" y="78" text-anchor="middle" style="fill:var(--bad)">sends messages, nobody answers</text></svg>
+      <p style="margin-top:8px">The waiter stands still at one table. <b>Every</b> app freezes, and the safety timers stop too.</p></div>
+  </div>
+  <div class="card" style="margin:14px 0;padding:12px 20px"><h3>And ROS 2?</h3><p><code>rclpy</code> has its own loop, so it runs in a second thread 线程. ROS puts the newest value in a shared place, and the event loop reads it from there. Lab 02 shows this.</p></div>
+  <div class="key">Rule: inside <code>async def</code>, never call something slow without <b>await</b>.</div>
+</section>
+
+<section>
+  <h2>Inside our gateway</h2>
+  <p class="lead">Follow one command from left to right, and the state from right to left.</p>
+  <svg viewBox="0 0 1160 380" width="1160" height="380" font-size="18">
+    <rect x="190" y="0" width="780" height="372" rx="18" fill="#fdeadb" stroke="#c2570c" stroke-width="2"/><text x="212" y="32" font-weight="600" style="fill:var(--gw)">gateway/</text>
+    <rect x="0" y="120" width="140" height="130" rx="14" fill="#2563eb"/><text x="70" y="192" text-anchor="middle" font-weight="600" style="fill:#fff">App</text>
+    <rect x="1020" y="120" width="140" height="130" rx="14" fill="#15803d"/><text x="1090" y="192" text-anchor="middle" font-weight="600" style="fill:#fff">Board</text>
+    <g fill="#fff" stroke="#e0b48f" stroke-width="2"><rect x="215" y="60" width="205" height="96" rx="12"/><rect x="470" y="60" width="205" height="96" rx="12"/><rect x="740" y="60" width="205" height="250" rx="12"/><rect x="215" y="214" width="460" height="96" rx="12"/></g>
+    <g class="m" font-weight="600"><text x="232" y="92" class="m">protocol.py</text><text x="487" y="92" class="m">control.py</text><text x="757" y="92" class="m">ros.py</text><text x="232" y="246" class="m">telemetry.py</text></g>
+    <g class="mut" font-size="17"><text x="232" y="118" class="mut">Is it valid?</text><text x="232" y="141" class="mut">If not: error code</text><text x="487" y="118" class="mut">May this app drive?</text><text x="487" y="141" class="mut">Stop on silence</text>
+      <text x="757" y="124" class="mut">JSON to ROS 2</text><text x="757" y="150" class="mut">ROS 2 to JSON</text><text x="757" y="190" class="mut">own thread</text><text x="232" y="274" class="mut">Newest value only. Each app picks its rate.</text><text x="232" y="298" class="mut">Raise and clear alerts.</text></g>
+    <text x="215" y="350"><tspan class="m" font-weight="600">app.py</tspan> connects them.  <tspan class="m" font-weight="600">tasks.py</tspan> remembers navigation tasks.</text>
+    <g stroke="#2563eb" stroke-width="4"><path d="M144 150H200M424 108H456M679 108H726M949 150H1006"/></g><g fill="#2563eb"><path d="M213 150l-15-8v16zM468 108l-15-8v16zM738 108l-15-8v16zM1018 150l-15-8v16z"/></g>
+    <g stroke="#15803d" stroke-width="4"><path d="M1016 232H960M736 262H690M211 232H156"/></g><g fill="#15803d"><path d="M947 232l15-8v16zM677 262l15-8v16zM142 232l15-8v16z"/></g>
+  </svg>
+  <p style="margin-top:14px"><b class="app">Blue</b>: commands go down. <b class="dog">Green</b>: state comes back.</p>
+  <div class="key">Each file answers <b>one question</b>. When something fails, ask which question it failed on.</div>
+</section>
+
+<section>
+  <h2>One request, one answer</h2>
+  <p class="lead">WebSocket only carries messages. It does not know which answer belongs to which question, so we add our own envelope 信封.</p>
+  <div class="cols" style="gap:26px">
+    <div><p><b class="app">App sends a request</b></p>
+<pre>{
+  <b>"v"</b>: 1,
+  <b>"type"</b>: "robot.mode",
+  <b>"id"</b>: "a7",
+  <b>"data"</b>: { "lease": "9f2c41aa",
+            "mode": "WALK" }
+}</pre></div>
+    <div><p><b class="gw">Gateway answers with an ack 确认</b></p>
+<pre>{
+  <b>"v"</b>: 1,
+  <b>"type"</b>: "ack",
+  <b>"ref"</b>: "a7",
+  <b>"ok"</b>: true,
+  <b>"data"</b>: { "result": "WALK" }
+}</pre></div>
+  </div>
+  <table style="margin:20px 0"><tr><td style="width:90px"><code>v</code></td><td>Protocol version. An old app gets a clear error, not strange behaviour.</td></tr>
+    <tr><td><code>type</code></td><td>What this message is. It decides what <code>data</code> must contain.</td></tr>
+    <tr><td><code>id</code> <code>ref</code></td><td>The app picks an <code>id</code>. The answer carries the same value as <code>ref</code>. Answers may come in a different order.</td></tr></table>
+  <div class="key"><code>ok: true</code> means <b>the gateway accepted it</b>. It does not prove that the robot moved.</div>
+</section>
+
+<section>
+  <h2>Five kinds of messages come back</h2>
+  <p class="lead">The app looks at <code>type</code> and decides what to do.</p>
+  <table>
+    <tr><th style="width:140px">type</th><th style="width:330px">When</th><th>Example</th><th style="width:250px">If one is lost or late</th></tr>
+    <tr><td><code>hello</code></td><td>once, after connecting</td><td>your session, is login needed?</td><td>the app cannot start</td></tr>
+    <tr><td><code>ack</code></td><td>once for each request</td><td>accepted, or an error code</td><td>the app needs a timeout</td></tr>
+    <tr><td><code>telemetry</code></td><td>again and again, after you subscribe</td><td>position, speed, battery</td><td>fine: a newer one comes soon</td></tr>
+    <tr><td><code>event</code></td><td>when something changes</td><td>alert raised, control lost, e-stop</td><td>read the full state again</td></tr>
+    <tr><td><code>task</code></td><td>while a long job runs</td><td>navigation: 1.4 m to go</td><td>read the full state again</td></tr>
+  </table>
+  <div class="card" style="margin:16px 0;padding:14px 22px"><p style="margin:0"><b>Telemetry 遥测</b> is like a speedometer: only the newest value matters. The others are like letters: each one matters, so they wait in line and are sent in order.</p></div>
+  <div class="key">After every reconnect, send <code>state.get</code>. It returns <b>everything the app needs</b> to be correct again.</div>
+</section>
+
+<section id="session">
+  <h2>One complete session, step by step</h2>
+  <p class="lead">Click <b>Next step</b> or press Space. Lab 04 works this way.</p>
+  <div class="step">
+    <div class="card" style="padding:12px 16px"><svg id="lanes" viewBox="0 0 606 430" width="606" height="430" font-size="16"></svg></div>
+    <div style="display:flex;flex-direction:column;gap:12px"><div id="say"></div><pre id="json"></pre>
+      <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="back">Back</button><button class="btn main" id="next">Next step</button><span id="count" style="color:var(--mut);font-size:17px"></span></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>Hold the button to walk</h2>
+  <p class="lead">There is no "start walking" command. The app repeats <code>robot.move</code> 10 times a second.</p>
+  <svg viewBox="0 0 1160 300" width="1160" height="300" font-size="18">
+    <g class="mut"><text x="0" y="55" class="mut">Finger</text><text x="0" y="125" class="mut">robot.move</text><text x="0" y="205" class="mut">Robot</text></g>
+    <rect x="140" y="30" width="500" height="38" rx="8" fill="#2563eb"/><text x="390" y="55" text-anchor="middle" style="fill:#fff">holding</text>
+    <g id="ticks" fill="#2563eb"></g>
+    <rect x="140" y="180" width="650" height="38" rx="8" fill="#15803d"/><text x="465" y="205" text-anchor="middle" style="fill:#fff">walking</text>
+    <rect x="794" y="180" width="350" height="38" rx="8" fill="#dfe5ec"/><text x="969" y="205" text-anchor="middle">stopped</text>
+    <g stroke="#c81e1e" stroke-width="2" stroke-dasharray="6 5"><path d="M640 14V240M790 84V240"/></g>
+    <text x="652" y="30" style="fill:var(--bad)">finger lifts, but the stop message is lost</text>
+    <path d="M640 256H790" stroke="#c81e1e" stroke-width="3"/><text x="715" y="282" text-anchor="middle" style="fill:var(--bad)" font-weight="600">0.3 s silence</text>
+  </svg>
+  <div class="cols" style="margin-top:8px"><div class="card"><h3>Deadman 失能保护</h3><p>No new <code>robot.move</code> for 0.3 s, so the gateway stops the robot. The app does not have to do anything.</p></div>
+    <div class="card"><h3>Expiry 过期时间</h3><p>Each move says until when it is valid. If the network was stuck, old moves are refused as <code>STALE</code>.</p></div></div>
+  <div class="key">Walking needs <b>fresh</b> messages. Silence always means <b>stop</b>.</div>
+</section>
+
+<section>
+  <h2>Four layers that stop the robot</h2>
+  <p class="lead">The app crashes while the dog walks. Which layer reacts first? In Lab 04 you switch them off one by one.</p>
+  <table>
+    <tr><th style="width:60px"></th><th style="width:270px">Layer</th><th style="width:150px">Where</th><th style="width:170px">Stops after</th><th>What it protects against</th></tr>
+    <tr><td>1</td><td><b>Disconnect stop</b></td><td class="gw">gateway</td><td>at once</td><td>app closed or crashed</td></tr>
+    <tr><td>2</td><td><b>Deadman</b> 失能保护</td><td class="gw">gateway</td><td>0.3 s</td><td>link silent, lost stop message</td></tr>
+    <tr><td>3</td><td><b>Watchdog</b> 看门狗</td><td class="dog">board</td><td>0.5 s</td><td>the gateway itself crashed</td></tr>
+    <tr><td>4</td><td><b>Lease</b> 控制租约</td><td class="gw">gateway</td><td>3 s</td><td>an owner who is gone but still blocks others</td></tr>
+  </table>
+  <div class="cols" style="margin-top:20px"><div class="card"><h3>Lease: one driver only</h3><p><code>control.claim</code> gives one app a lease. A second app gets <code>BUSY</code>. A heartbeat 心跳 each second keeps it.</p></div>
+    <div class="card"><h3>E-stop: anyone may press</h3><p><code>estop.engage</code> needs no lease. The board stays locked until someone in control sends <code>estop.reset</code>.</p></div></div>
+  <div class="key">The last layer is <b>on the robot</b>, because everything before it can fail. A software e-stop does not replace a hardware one.</div>
+</section>
+
+<section>
+  <h2>Every message passes the same checks</h2>
+  <p class="lead">The PC is driving. The phone is connected, but has no lease. Click a message and see how far it gets.</p>
+  <svg id="flow" viewBox="0 0 1160 250" width="1160" height="250" font-size="16">
+    <circle cx="28" cy="137" r="27" fill="#2563eb"/><text x="28" y="143" text-anchor="middle" font-weight="600" style="fill:#fff">App</text>
+    <g id="a0" class="ar"><path class="l" d="M58 137H74"/><path class="h" d="M83 137l-11-7v14z"/></g>
+    <g id="g0"><rect x="85" y="100" width="136" height="74" rx="10"/><text x="153" y="131" text-anchor="middle" font-weight="600" font-size="17">1 Valid?</text><text x="153" y="155" text-anchor="middle" font-size="14" class="mut">JSON, known type</text></g>
+    <g id="n0" class="ar"><path class="l" d="M153 176V203"/><path class="h" d="M153 212l-7-11h14z"/><text x="163" y="196" font-size="14" class="mut">no</text><rect x="85" y="214" width="136" height="34" rx="8"/><text x="153" y="236" text-anchor="middle" font-size="14" class="m">BAD_MESSAGE</text></g>
+    <g id="a1" class="ar"><path class="l" d="M223 137H239"/><path class="h" d="M248 137l-11-7v14z"/></g>
+    <g id="g1"><rect x="250" y="100" width="136" height="74" rx="10"/><text x="318" y="131" text-anchor="middle" font-weight="600" font-size="17">2 Logged in?</text><text x="318" y="155" text-anchor="middle" font-size="14" class="mut">token checked</text></g>
+    <g id="n1" class="ar"><path class="l" d="M318 176V203"/><path class="h" d="M318 212l-7-11h14z"/><text x="328" y="196" font-size="14" class="mut">no</text><rect x="250" y="214" width="136" height="34" rx="8"/><text x="318" y="236" text-anchor="middle" font-size="14" class="m">UNAUTHORIZED</text></g>
+    <g id="a2" class="ar"><path class="l" d="M388 137H404"/><path class="h" d="M413 137l-11-7v14z"/></g>
+    <g id="g2"><rect x="415" y="100" width="136" height="74" rx="10"/><text x="483" y="131" text-anchor="middle" font-weight="600" font-size="17">3 Role allowed?</text><text x="483" y="155" text-anchor="middle" font-size="14" class="mut">viewer: watch only</text></g>
+    <g id="n2" class="ar"><path class="l" d="M483 176V203"/><path class="h" d="M483 212l-7-11h14z"/><text x="493" y="196" font-size="14" class="mut">no</text><rect x="415" y="214" width="136" height="34" rx="8"/><text x="483" y="236" text-anchor="middle" font-size="14" class="m">FORBIDDEN</text></g>
+    <g id="a3" class="ar"><path class="l" d="M553 137H569"/><path class="h" d="M578 137l-11-7v14z"/></g>
+    <g id="g3"><rect x="580" y="100" width="136" height="74" rx="10"/><text x="648" y="131" text-anchor="middle" font-weight="600" font-size="17">4 Needs lease?</text><text x="648" y="155" text-anchor="middle" font-size="14" class="mut">yes: go on</text></g>
+    <g id="a4" class="ar"><path class="l" d="M718 137H734"/><path class="h" d="M743 137l-11-7v14z"/></g>
+    <g id="g4"><rect x="745" y="100" width="136" height="74" rx="10"/><text x="813" y="131" text-anchor="middle" font-weight="600" font-size="17">5 Right lease?</text><text x="813" y="155" text-anchor="middle" font-size="14" class="mut">one driver only</text></g>
+    <g id="n4" class="ar"><path class="l" d="M813 176V203"/><path class="h" d="M813 212l-7-11h14z"/><text x="823" y="196" font-size="14" class="mut">no</text><rect x="745" y="214" width="136" height="34" rx="8"/><text x="813" y="236" text-anchor="middle" font-size="14" class="m">NOT_OWNER</text></g>
+    <g id="a5" class="ar"><path class="l" d="M883 137H899"/><path class="h" d="M908 137l-11-7v14z"/></g>
+    <g id="g5"><rect x="910" y="100" width="136" height="74" rx="10"/><text x="978" y="131" text-anchor="middle" font-weight="600" font-size="17">6 Ready, fresh?</text><text x="978" y="155" text-anchor="middle" font-size="14" class="mut">robot.stop skips this</text></g>
+    <g id="n5" class="ar"><path class="l" d="M978 176V203"/><path class="h" d="M978 212l-7-11h14z"/><text x="988" y="196" font-size="14" class="mut">no</text><rect x="910" y="214" width="136" height="34" rx="8"/><text x="978" y="236" text-anchor="middle" font-size="14" class="m">STALE, ESTOPPED</text></g>
+    <g id="a6" class="ar"><path class="l" d="M1048 137H1065"/><path class="h" d="M1074 137l-11-7v14z"/></g>
+    <g id="ros"><rect x="1076" y="100" width="82" height="74" rx="10"/><text x="1118" y="131" text-anchor="middle" font-weight="600" font-size="17">ROS 2</text><text x="1118" y="155" text-anchor="middle" font-size="14" class="mut">robot</text></g>
+    <g id="up" class="ar"><path class="l" d="M648 98V73"/><path class="h" d="M648 64l-7 11h14z"/><text x="660" y="87" font-size="14" class="mut">no</text><rect x="385" y="2" width="526" height="60" rx="10"/><text x="648" y="26" text-anchor="middle" font-weight="600" font-size="17">No lease needed: answer now</text><text x="648" y="49" text-anchor="middle" font-size="14" class="m">ping · state.get · subscribe · claim · estop.engage</text></g>
+    <g id="es" class="ar"><path class="l" d="M913 32H1118V88"/><path class="h" d="M1118 98l-7-11h14z"/><text x="1016" y="24" text-anchor="middle" font-size="14" class="mut">only e-stop</text></g>
+  </svg>
+  <div id="pick"></div>
+  <div class="card" id="verdict"></div>
+  <div class="key">The gateway reads <code>type</code> first, then decides. <b>Emergency stop</b> needs no lease. Normal <code>robot.stop</code> does.</div>
+</section>
+
+<section>
+  <h2>When the gateway says no</h2>
+  <p class="lead">Every refusal has a fixed <code>code</code>. It tells you where to look.</p>
+  <div style="display:grid;grid-template-columns:400px 1fr;gap:24px">
+    <div>
+<pre id="error">{
+  "v": 1,
+  "type": "ack",
+  "ref": "m-18",
+  <b>"ok": false</b>,
+  "error": {
+    <b>"code": "STALE"</b>,
+    "message": "command expired
+                120 ms ago"
+  }
+}</pre>
+      <p style="margin-top:14px"><code>code</code> is for the program.<br><code>message</code> is for people.</p></div>
+    <table><tr><th>code</th><th>Means</th><th>The app should</th></tr>
+      <tr><td><code>BAD_MESSAGE</code></td><td>wrong field, type or range</td><td>fix the app code</td></tr>
+      <tr><td><code>BUSY</code></td><td>another app is driving</td><td>show who has control</td></tr>
+      <tr><td><code>NOT_OWNER</code></td><td>you have no lease</td><td>claim control again</td></tr>
+      <tr><td><code>STALE</code></td><td>the command arrived too late</td><td>check network and clock</td></tr>
+      <tr><td><code>NOT_IN_WALK</code></td><td>the dog is in STAND</td><td>send <code>robot.mode</code></td></tr>
+      <tr><td><code>ESTOPPED</code></td><td>e-stop is locked</td><td>reset it, on purpose</td></tr>
+      <tr><td><code>ROBOT_OFFLINE</code></td><td>no data from the board</td><td>check ROS 2 and the board</td></tr></table>
+  </div>
+  <div class="key">First question in debugging: <b>did an ack come back, and what is its code?</b> The full list is in <code>PROTOCOL.md</code>.</div>
+</section>
+
+<section>
+  <h2>Show the truth on the screen</h2>
+  <p class="lead">There are two links, and each can fail alone. The app needs two lights.</p>
+  <svg viewBox="0 0 1160 130" width="1160" height="130" font-size="20" text-anchor="middle">
+    <rect x="0" y="30" width="220" height="70" rx="12" fill="#2563eb"/><text x="110" y="72" style="fill:#fff" font-weight="600">App</text>
+    <rect x="470" y="30" width="220" height="70" rx="12" fill="#c2570c"/><text x="580" y="72" style="fill:#fff" font-weight="600">Gateway</text>
+    <rect x="940" y="30" width="220" height="70" rx="12" fill="#15803d"/><text x="1050" y="72" style="fill:#fff" font-weight="600">Board</text>
+    <g stroke="#8797a8" stroke-width="4"><path d="M224 65H466M694 65H936"/></g><text x="345" y="50">light 1: connected?</text><text x="815" y="50">light 2: robot online?</text>
+  </svg>
+  <table style="margin-top:12px"><tr><th>Light 1</th><th>Light 2</th><th>What happened</th><th>The screen shows</th></tr>
+    <tr><td class="dog"><b>on</b></td><td class="dog"><b>on</b></td><td>all good</td><td>live values</td></tr>
+    <tr><td class="dog"><b>on</b></td><td class="bad"><b>off</b></td><td>the board stopped, the gateway still answers</td><td>"robot offline", values become —</td></tr>
+    <tr><td class="bad"><b>off</b></td><td>unknown</td><td>Wi-Fi lost, or the gateway stopped</td><td>"STALE", grey screen, try to reconnect</td></tr></table>
+  <div class="card" style="margin-top:18px"><h3>After a reconnect</h3><p>Log in, subscribe, send <code>state.get</code>. Do <b>not</b> take control back automatically: the person must ask for it again.</p></div>
+  <div class="key"><b>Old data that looks live</b> is more dangerous than no data.</div>
+</section>
+
+<section>
+  <h2>Long jobs: "accepted" is not "arrived"</h2>
+  <p class="lead">Navigation takes seconds or minutes, so the answer comes in parts.</p>
+  <svg viewBox="0 0 1160 180" width="1160" height="180" font-size="18" text-anchor="middle">
+    <path d="M60 70H1100" stroke="#b9c4d0" stroke-width="5"/>
+    <g><circle cx="90" cy="70" r="16" fill="#2563eb"/><circle cx="310" cy="70" r="16" fill="#c2570c"/><circle cx="530" cy="70" r="16" fill="#c2570c"/><circle cx="750" cy="70" r="16" fill="#c2570c"/><circle cx="1050" cy="70" r="20" fill="#15803d"/></g>
+    <g font-weight="600"><text x="90" y="36" class="m">nav.go</text><text x="310" y="36" class="m">ack</text><text x="530" y="36" class="m">task</text><text x="750" y="36" class="m">task</text><text x="1050" y="36" class="m">task</text></g>
+    <g class="mut"><text x="90" y="116" class="mut">go to x=2, y=0</text><text x="310" y="116" class="mut">accepted, nav-1</text><text x="530" y="116" class="mut">running, 1.4 m</text><text x="750" y="116" class="mut">running, 0.6 m</text><text x="1050" y="116" class="mut">succeeded</text></g>
+    <text x="640" y="160">at any time: <tspan class="m">nav.cancel</tspan></text>
+  </svg>
+  <div class="cols" style="margin-top:10px"><div class="card"><h3>The task belongs to the robot</h3><p>If the app disconnects, navigation continues. The app finds the task again with <code>state.get</code>.</p><p>Manual driving is different: it stops.</p></div>
+    <div class="card"><h3>Safe to send twice</h3><p>Each <code>nav.go</code> has a <code>request_id</code>. Sending the same one again returns the same task. The robot does not drive twice.</p></div></div>
+  <div class="key">In ROS 2 this is an <b>Action</b>: goal, feedback, cancel, result. The gateway turns it into messages (Lab 06).</div>
+</section>
+
+<section>
+  <h2>Check yourself</h2>
+  <p class="lead">Say your answer out loud first, then open it.</p>
+  <details><summary>Why can the web page not talk to ROS 2 directly?</summary><p>A browser speaks HTTP and WebSocket, not DDS. And a gateway gives one place for login and safety rules.</p></details>
+  <details><summary>The app got <code>ok: true</code> for <code>robot.move</code>. Did the robot move?</summary><p>You do not know yet. The gateway accepted it. Look at the speed or position in the telemetry.</p></details>
+  <details><summary>Someone writes <code>time.sleep(1)</code> inside an <code>async def</code>. What happens?</summary><p>Every connected app freezes for one second, and so do the gateway's safety timers.</p></details>
+  <details><summary>The phone leaves Wi-Fi while the dog walks. What stops it?</summary><p>The link is silent but may still look open, so the deadman reacts after 0.3 s. If the gateway fails too, the board watchdog stops it after 0.5 s.</p></details>
+  <details><summary>The screen updates, but every command returns <code>STALE</code>. Is it the network?</summary><p>Probably not: a slow network would also delay the screen. Compare the ping time. If it is small, the app has the wrong idea of the server clock.</p></details>
+</section>
+
+<section>
+  <h2>Now read the real code</h2>
+  <p class="lead">Open the lab, run it, then look at the file. Small files first.</p>
+  <table><tr><th style="width:90px">Lab</th><th style="width:420px">You learn</th><th>Look at</th></tr>
+    <tr><td>01</td><td>open, talk, ping, close</td><td><code>labs/01-websocket-basics/client.py</code></td></tr>
+    <tr><td>02</td><td>FastAPI and ROS 2 in one small file</td><td><code>labs/02-first-bridge/gateway.py</code></td></tr>
+    <tr><td>03</td><td>envelope, ack, error codes</td><td><code>gateway/protocol.py</code></td></tr>
+    <tr><td>04</td><td>lease, deadman, watchdog</td><td><code>gateway/control.py</code></td></tr>
+    <tr><td>05, 06</td><td>telemetry, alerts, long tasks</td><td><code>gateway/telemetry.py</code> <code>gateway/tasks.py</code></td></tr>
+    <tr><td>07, 08</td><td>PC console and phone page</td><td><code>web/dogclient.js</code></td></tr>
+    <tr><td>10</td><td>find the broken link</td><td><code>labs/10-debugging/show_trace.py</code></td></tr>
+    <tr><td>11</td><td>terminal in the browser, with login</td><td><code>gateway/terminal.py</code></td></tr></table>
+  <div class="key">Start with <b>Lab 00</b>. Keep DevTools → Network → WS open: you will see these messages for real.</div>
+</section>
+</div>
+
+<nav><span id="pos"></span><button id="prevSlide" aria-label="Previous slide">←</button><button id="nextSlide" aria-label="Next slide">→</button></nav>
+<div id="bar"></div>
+
+<script type="application/json" id="steps">
+[
+ {"from":"app","to":"gw","label":"HTTP GET /ws","say":"The app opens the connection. It is still an HTTP request that asks for an upgrade.","text":"GET /ws HTTP/1.1\nConnection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Protocol: dog.v1"},
+ {"from":"gw","to":"app","label":"101 Switching Protocols","say":"The gateway agrees. From now on both sides can send messages.","text":"HTTP/1.1 101 Switching Protocols\nUpgrade: websocket\nSec-WebSocket-Protocol: dog.v1"},
+ {"from":"gw","to":"app","label":"hello","say":"The gateway introduces itself. No login is needed here.","json":{"v":1,"type":"hello","data":{"session":"a1b2c3","server_time":5120.2,"auth_required":false,"lease_ttl":3.0,"deadman":0.3}}},
+ {"from":"app","to":"gw","label":"ping","say":"The app asks for the server time. It needs this later to say until when a move is valid.","json":{"v":1,"type":"ping","id":"a1","data":{"t":17.5}}},
+ {"from":"gw","to":"app","label":"ack a1","say":"Now the app knows the server clock, and how long a round trip takes.","json":{"v":1,"type":"ack","ref":"a1","ok":true,"data":{"t":17.5,"server_time":5120.4}}},
+ {"from":"app","to":"gw","label":"telemetry.subscribe","say":"\"Please send me the state, at most 10 times a second.\"","json":{"v":1,"type":"telemetry.subscribe","id":"a2","data":{"channels":{"state":10}}}},
+ {"from":"gw","to":"app","label":"ack a2","say":"Accepted.","json":{"v":1,"type":"ack","ref":"a2","ok":true,"data":{"channels":["state"]}}},
+ {"from":"gw","to":"app","label":"telemetry state","say":"State arrives again and again, without asking. (Shortened: the real one has more fields.)","json":{"v":1,"type":"telemetry","channel":"state","seq":1,"stamp":5120.5,"data":{"online":true,"mode":"STAND","vx":0.0,"x":0.0}}},
+ {"from":"app","to":"gw","label":"control.claim","say":"The person presses \"Take control\".","json":{"v":1,"type":"control.claim","id":"a3","data":{}}},
+ {"from":"gw","to":"app","label":"ack a3 + lease","say":"This app is now the only driver. Every command must carry this lease.","json":{"v":1,"type":"ack","ref":"a3","ok":true,"data":{"lease":"9f2c41aa","ttl":3.0,"deadman":0.3}}},
+ {"from":"app","to":"gw","label":"robot.mode WALK","say":"The dog must be in WALK before it can move.","json":{"v":1,"type":"robot.mode","id":"a4","data":{"lease":"9f2c41aa","mode":"WALK"}}},
+ {"from":"gw","to":"dog","label":"service /dog/set_mode","say":"The gateway translates it into a ROS 2 service call and waits, without blocking other apps.","text":"ROS 2 service\nname: /dog/set_mode\ntype: std_srvs/srv/SetBool\nrequest: data = true"},
+ {"from":"dog","to":"gw","label":"success","say":"The board answers.","text":"response:\n  success = true\n  message = \"WALK\""},
+ {"from":"gw","to":"app","label":"ack a4","say":"Only now does the app get its answer.","json":{"v":1,"type":"ack","ref":"a4","ok":true,"data":{"result":"WALK"}}},
+ {"from":"app","to":"gw","label":"robot.move","say":"The person holds the button. This message is repeated 10 times a second. It is valid for half a second.","json":{"v":1,"type":"robot.move","id":"a5","data":{"lease":"9f2c41aa","vx":0.3,"vy":0,"wz":0,"expires":5123.6}}},
+ {"from":"gw","to":"dog","label":"topic /dog/cmd_vel","say":"Checks passed: valid, has the lease, not too old, in WALK. The gateway publishes the speed.","text":"ROS 2 topic\nname: /dog/cmd_vel\ntype: geometry_msgs/msg/Twist\nlinear.x = 0.3"},
+ {"from":"gw","to":"app","label":"ack a5","say":"\"Accepted.\" Still no proof that the dog moves.","json":{"v":1,"type":"ack","ref":"a5","ok":true,"data":{}}},
+ {"from":"dog","to":"gw","label":"topic /dog/odom","say":"The board reports its real position and speed.","text":"ROS 2 topic\nname: /dog/odom\ntype: nav_msgs/msg/Odometry\nposition.x = 0.12\ntwist.linear.x = 0.3"},
+ {"from":"gw","to":"app","label":"telemetry vx=0.3","say":"This is the proof: vx is 0.3 and x is growing.","json":{"v":1,"type":"telemetry","channel":"state","seq":38,"stamp":5123.3,"data":{"online":true,"mode":"WALK","vx":0.3,"x":0.12}}},
+ {"from":"app","to":"gw","label":"robot.stop","say":"The person lifts the finger. If this message is lost, the deadman stops the dog anyway.","json":{"v":1,"type":"robot.stop","id":"a6","data":{"lease":"9f2c41aa"}}},
+ {"from":"app","to":"gw","label":"control.release","say":"Done. Another app may drive now. (The two acks are not shown.)","json":{"v":1,"type":"control.release","id":"a7","data":{"lease":"9f2c41aa"}}}
+]
+</script>
+<script>
+  const $ = id => document.getElementById(id)
+  const slides = [...document.querySelectorAll('section')]
+  const steps = JSON.parse($('steps').textContent)
+  const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  let current = 0, step = 0
+
+  function fit() {
+    const scale = Math.min(innerWidth / 1280, innerHeight / 720)
+    $('stage').style.transform = `scale(${scale}) translate(-50%, -50%)`
+  }
+  function show(index) {
+    current = Math.max(0, Math.min(slides.length - 1, index))
+    slides.forEach((s, i) => s.classList.toggle('on', i === current))
+    $('pos').textContent = `${current + 1} / ${slides.length}`
+    $('bar').style.width = `${(current + 1) / slides.length * 100}%`
+    history.replaceState(null, '', `#${current + 1}`)
+  }
+
+  const lane = { app: 70, gw: 303, dog: 536 }
+  const colour = { app: '#2563eb', gw: '#c2570c', dog: '#15803d' }
+  function drawStep() {
+    const first = Math.max(0, step - 5)
+    let svg = ''
+    for (const [name, title] of [['app', 'App'], ['gw', 'Gateway'], ['dog', 'Board']]) {
+      svg += `<path d="M${lane[name]} 46V424" stroke="#cfd8e1" stroke-width="3"/>
+        <rect x="${lane[name] - 62}" y="4" width="124" height="38" rx="9" fill="${colour[name]}"/>
+        <text x="${lane[name]}" y="29" text-anchor="middle" font-weight="600" style="fill:#fff">${title}</text>`
+    }
+    steps.slice(first, step + 1).forEach((s, i) => {
+      const y = 92 + i * 62, a = lane[s.from], b = lane[s.to], d = Math.sign(b - a), now = first + i === step
+      svg += `<g opacity="${now ? 1 : .38}"><path d="M${a + 6 * d} ${y}H${b - 18 * d}" stroke="${colour[s.from]}" stroke-width="${now ? 5 : 3}"/>
+        <path d="M${b - 5 * d} ${y}l${-16 * d}-9v18z" fill="${colour[s.from]}"/>
+        <text x="${(a + b) / 2}" y="${y - 11}" text-anchor="middle" font-weight="${now ? 700 : 400}">${s.label}</text></g>`
+    })
+    $('lanes').innerHTML = svg
+    const s = steps[step]
+    $('say').textContent = s.say
+    $('json').innerHTML = s.json ? escape(JSON.stringify(s.json, null, 2)).replace(/^(\s*)"(\w+)":/gm, '$1<b>"$2"</b>:') : escape(s.text)
+    $('count').textContent = `step ${step + 1} of ${steps.length}`
+    $('back').disabled = step === 0
+    $('next').disabled = step === steps.length - 1
+  }
+  function move(by) { step = Math.max(0, Math.min(steps.length - 1, step + by)); drawStep() }
+
+  // Slide 13. "at" is the last check the message reaches; "end" is how it leaves the flow.
+  const checks = [
+    { who: 'PC, driving', type: 'robot.move', at: 5, end: ['a6', 'ros'], ok: true, result: 'Sent to the robot', why: 'Every check passed. The gateway publishes the speed to ROS 2.' },
+    { who: 'PC, driving', type: 'late move', at: 5, end: ['n5'], result: 'STALE', why: 'The lease is right, but the network was stuck and the command is too old. Old moves are dangerous.' },
+    { who: 'Phone', type: 'robot.move', at: 4, end: ['n4'], result: 'NOT_OWNER', why: 'The message is fine, but the phone has no lease. The PC keeps driving.' },
+    { who: 'Phone', type: 'robot.stop', at: 4, end: ['n4'], result: 'NOT_OWNER', why: 'A normal stop belongs to the driver. Otherwise anyone could disturb the driver by accident.' },
+    { who: 'Phone', type: 'estop.engage', at: 3, end: ['up', 'es', 'ros'], ok: true, result: 'The dog stops and stays locked', why: 'Danger is more important than who is driving. To unlock it, estop.reset needs the lease.' },
+    { who: 'Phone', type: 'control.claim', at: 3, end: ['up'], result: 'BUSY', why: 'Asking for a lease needs no lease. But the PC has it now, so the answer is no.' },
+    { who: 'Viewer', type: 'robot.move', at: 2, end: ['n2'], result: 'FORBIDDEN', why: 'This login may only watch. It never reaches the lease check.' },
+  ]
+  let checkTimer
+  function runCheck(index, animate) {
+    const c = checks[index]
+    clearInterval(checkTimer)
+    document.querySelectorAll('#flow g').forEach(g => g.classList.remove('ok', 'no'))
+    ;[...$('pick').children].forEach((b, i) => b.classList.toggle('on', i === index))
+    $('verdict').innerHTML = `<p>${c.who}: ${c.type}</p><p>Checking…</p>`
+    const frames = Array.from({ length: c.at + 1 }, (_, i) => [`a${i}`, `g${i}`])
+    let frame = 0
+    const next = () => {
+      if (frame < frames.length) {
+        const failed = frame === c.at && c.end[0] === `n${c.at}`
+        $(frames[frame][0]).classList.add('ok')
+        $(frames[frame][1]).classList.add(failed ? 'no' : 'ok')
+      } else {
+        c.end.forEach(id => $(id).classList.add(c.ok ? 'ok' : 'no'))
+        $('verdict').innerHTML = `<p class="${c.ok ? 'dog' : 'bad'}">${c.ok ? '✓' : '✗'} ${c.result}</p><p>${c.why}</p>`
+        clearInterval(checkTimer)
+      }
+      return frame++ < frames.length
+    }
+    if (animate && !matchMedia('(prefers-reduced-motion:reduce)').matches) checkTimer = setInterval(next, 350)
+    else while (next());
+  }
+  $('pick').innerHTML = checks.map(c => `<button class="btn">${c.who}<br><b>${c.type}</b></button>`).join('')
+  ;[...$('pick').children].forEach((b, i) => b.onclick = () => runCheck(i, true))
+  runCheck(0, false)
+
+  $('ticks').innerHTML = Array.from({ length: 11 }, (_, i) => `<circle cx="${140 + i * 50}" cy="119" r="8"/>`).join('')
+  $('replay').onclick = () => $('safe').getAnimations({ subtree: true }).forEach(a => { a.currentTime = 0; a.play() })
+  $('back').onclick = () => move(-1)
+  $('next').onclick = () => move(1)
+  $('prevSlide').onclick = () => show(current - 1)
+  $('nextSlide').onclick = () => show(current + 1)
+  addEventListener('resize', fit)
+  addEventListener('hashchange', () => show((parseInt(location.hash.slice(1)) || 1) - 1))
+  addEventListener('keydown', event => {
+    if (event.key === 'ArrowRight' || event.key === 'PageDown') show(current + 1)
+    else if (event.key === 'ArrowLeft' || event.key === 'PageUp') show(current - 1)
+    else if (event.key === 'Home') show(0)
+    else if (event.key === ' ' && !/BUTTON|SUMMARY/.test(event.target.tagName)) {
+      event.preventDefault()
+      slides[current].id === 'session' && step < steps.length - 1 ? move(1) : show(current + 1)
+    }
+  })
+  fit()
+  drawStep()
+  show((parseInt(location.hash.slice(1)) || 1) - 1)
+</script>
+</body>
+</html>

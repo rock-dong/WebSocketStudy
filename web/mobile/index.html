@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Dog mobile</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app" v-cloak class="phone">
+  <div class="box">
+    <div class="row">
+      <b data-test="link">{{ status }}</b>
+      <span data-test="robot">{{ live ? (state.online ? 'robot online' : 'robot offline') : 'STALE' }}</span>
+      <span>RTT {{ rtt === null ? '—' : rtt.toFixed(0) + ' ms' }}</span>
+    </div>
+    <div>battery <b data-test="battery">{{ live && battery ? battery.percent + '%' : '—' }}</b>
+      · mode <b data-test="mode">{{ state.mode || '—' }}</b>
+      · control <b data-test="owner">{{ lease ? 'you' : state.owner || 'free' }}</b></div>
+    <div v-for="a in alerts" :key="a.code" class="hot">⚠ {{ a.message }}</div>
+    <div class="hot" data-test="message">{{ message }}</div>
+  </div>
+
+  <div class="box" v-if="needLogin">
+    <input v-model="token" type="password" placeholder="token" data-test="token" @keyup.enter="login">
+    <button data-test="login" @click="login">Log in</button>
+  </div>
+
+  <button class="estop" data-test="estop" :disabled="status !== 'online'" @click="estop">E-STOP</button>
+
+  <div class="box">
+    <div class="row">
+      <button data-test="claim" :disabled="status !== 'online' || role === 'viewer'" @click="toggle">
+        {{ lease ? 'Release' : 'Take control' }}</button>
+      <button data-test="walk" :disabled="!lease" @click="act('robot.mode', { mode: 'WALK' })">WALK</button>
+      <button data-test="stand" :disabled="!lease" @click="act('robot.mode', { mode: 'STAND' })">STAND</button>
+      <button :disabled="!lease || !state.estop" @click="act('estop.reset')">Reset</button>
+    </div>
+    <div class="joystick" data-test="joystick" :class="{ off: !canDrive }" @pointerdown.prevent="start" @pointermove="drag"
+      @pointerup="end" @pointercancel="end" @lostpointercapture="end" @contextmenu.prevent>
+      <i :style="{ transform: `translate(${knob.x}px, ${knob.y}px)` }"></i>
+    </div>
+    <div class="row" style="justify-content:center">
+      <button v-for="t in [['⟲ turn', 0.8], ['turn ⟳', -0.8]]" :key="t[0]" :disabled="!canDrive"
+        @pointerdown.prevent="turnStart($event, t[1])" @pointerup="turnEnd" @pointercancel="turnEnd"
+        @lostpointercapture="turnEnd">{{ t[0] }}</button>
+    </div>
+  </div>
+</div>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/dogclient.js"></script>
+<script src="/mobile/app.js"></script>
+</body>
+</html>

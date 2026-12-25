@@ -1,0 +1,9 @@
+# Allow-lists for rosbridge: watch two topics, nothing else.
+# An empty value means "everything allowed", so list every group.
+/**:
+  ros__parameters:
+    topics_sub_glob: "['/dog/odom', '/dog/battery_state']"
+    topics_pub_glob: "[]"
+    services_glob: "[]"
+    actions_glob: "[]"
+    params_glob: "[]"
